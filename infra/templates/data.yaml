@@ -1,0 +1,101 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Stockfish x AWS - data stack (S3, DynamoDB, SQS + DLQ).
+  Long-lived: keep this stack between Learner Lab sessions. It costs almost nothing when idle.
+  Delete the app stack every day instead (ALB and Interface Endpoints are billed hourly).
+
+Parameters:
+  GroupName:
+    Type: String
+    Default: g3
+    AllowedPattern: "[a-z0-9-]{1,10}"
+    Description: Short lowercase group tag, used in the S3 bucket name.
+  VisibilityTimeoutSeconds:
+    Type: Number
+    Default: 60
+    MinValue: 0
+    MaxValue: 43200
+    Description: Default SQS visibility timeout (spec 3.3). Experiments change it with set_visibility.sh.
+
+Resources:
+  PgnBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # spec 3.1: stockfish-pgn-<group>-<random suffix>; the account ID is unique per Learner Lab account
+      BucketName: !Sub "stockfish-pgn-${GroupName}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - Key: Project
+          Value: stockfish
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: jobs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: job_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: job_id
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: stockfish
+
+  JobsDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: stockfish-jobs-dlq
+      MessageRetentionPeriod: 1209600   # 14 days, so DLQ evidence survives until the report
+      Tags:
+        - Key: Project
+          Value: stockfish
+
+  JobsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: stockfish-jobs
+      VisibilityTimeout: !Ref VisibilityTimeoutSeconds
+      ReceiveMessageWaitTimeSeconds: 20          # long polling (spec 3.3)
+      MessageRetentionPeriod: 345600             # 4 days
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JobsDLQ.Arn
+        maxReceiveCount: 3
+      Tags:
+        - Key: Project
+          Value: stockfish
+
+Outputs:
+  BucketName:
+    Value: !Ref PgnBucket
+    Export:
+      Name: !Sub "${AWS::StackName}-BucketName"
+  BucketArn:
+    Value: !GetAtt PgnBucket.Arn
+  TableName:
+    Value: !Ref JobsTable
+    Export:
+      Name: !Sub "${AWS::StackName}-TableName"
+  TableArn:
+    Value: !GetAtt JobsTable.Arn
+  QueueUrl:
+    Value: !Ref JobsQueue
+    Export:
+      Name: !Sub "${AWS::StackName}-QueueUrl"
+  QueueArn:
+    Value: !GetAtt JobsQueue.Arn
+  DlqUrl:
+    Value: !Ref JobsDLQ
+    Export:
+      Name: !Sub "${AWS::StackName}-DlqUrl"
+  DlqArn:
+    Value: !GetAtt JobsDLQ.Arn

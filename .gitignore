@@ -1,0 +1,16 @@
+# 本機工具與暫存
+tools/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 各人的交接原始資料夾（內容已整理進 repo 結構）
+member1_handoff/
+member3_handoff/
+member2_handoff/
+# 實驗輸出與各帳號專屬設定
+results/
+infra/deploy.env
+infra/logs/*
+!infra/logs/.gitkeep
+*.zip

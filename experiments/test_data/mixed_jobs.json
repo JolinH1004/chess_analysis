@@ -1,0 +1,112 @@
+[
+  {
+    "id": "fen01",
+    "mode": "FEN",
+    "input": "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+  },
+  {
+    "id": "long_game_01_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_01.pgn",
+    "side": "white"
+  },
+  {
+    "id": "fen02",
+    "mode": "FEN",
+    "input": "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6"
+  },
+  {
+    "id": "long_game_02_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_02.pgn",
+    "side": "white"
+  },
+  {
+    "id": "fen03",
+    "mode": "FEN",
+    "input": "rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4"
+  },
+  {
+    "id": "long_game_03_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_03.pgn",
+    "side": "white"
+  },
+  {
+    "id": "fen04",
+    "mode": "FEN",
+    "input": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+  },
+  {
+    "id": "long_game_04_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_04.pgn",
+    "side": "white"
+  },
+  {
+    "id": "fen05",
+    "mode": "FEN",
+    "input": "r1bq1rk1/pp1nbppp/2p1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 2 8"
+  },
+  {
+    "id": "long_game_05_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_05.pgn",
+    "side": "white"
+  },
+  {
+    "id": "fen06",
+    "mode": "FEN",
+    "input": "r2q1rk1/1b2bppp/p2ppn2/1p6/3NP3/1BN1B3/PPP2PPP/R2Q1RK1 w - - 0 12"
+  },
+  {
+    "id": "long_game_01_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_01.pgn",
+    "side": "black"
+  },
+  {
+    "id": "fen07",
+    "mode": "FEN",
+    "input": "2r2rk1/pp1bqppp/2n1pn2/3p4/3P4/2PBPN2/P1Q2PPP/R1B2RK1 b - - 3 13"
+  },
+  {
+    "id": "long_game_02_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_02.pgn",
+    "side": "black"
+  },
+  {
+    "id": "fen08",
+    "mode": "FEN",
+    "input": "1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1"
+  },
+  {
+    "id": "long_game_03_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_03.pgn",
+    "side": "black"
+  },
+  {
+    "id": "fen09",
+    "mode": "FEN",
+    "input": "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"
+  },
+  {
+    "id": "long_game_04_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_04.pgn",
+    "side": "black"
+  },
+  {
+    "id": "fen10",
+    "mode": "FEN",
+    "input": "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"
+  },
+  {
+    "id": "long_game_05_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_05.pgn",
+    "side": "black"
+  }
+]

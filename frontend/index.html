@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棋研室 · Stockfish 棋局分析</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><strong>♞ 棋研室</strong><span>Stockfish 雲端棋局分析</span></div>
+  <div id="mockBar" hidden>
+    <span class="mock-tag">模擬資料 MOCK MODE</span>
+    <label for="scenario">模擬情境</label>
+    <select id="scenario"></select>
+  </div>
+</header>
+
+<div id="mockNotice" class="mock-notice" hidden>
+  目前為 <b>Mock Mode</b>：不會連線到後端，所有任務狀態與分析結果皆為<b>模擬假資料</b>，並非 Stockfish 實際分析。
+</div>
+
+<main>
+  <section class="workspace">
+    <div class="row">
+      <h1>棋局分析</h1>
+      <nav role="tablist" aria-label="分析模式">
+        <button id="tabFen" role="tab" class="tab active" aria-selected="true">局面 FEN</button>
+        <button id="tabPgn" role="tab" class="tab" aria-selected="false">棋譜 PGN</button>
+      </nav>
+    </div>
+
+    <div id="fenPanel">
+      <div id="board" aria-label="棋盤"></div>
+      <p class="hint">點選棋子再點目的格即可移動（也可拖曳）；從下方選棋子後點格子擺放；右鍵或選「移除」可刪除棋子。棋盤不檢查走法規則，可自由擺任意局面。</p>
+      <div id="palette" aria-label="擺放棋子"></div>
+      <div class="tools">
+        <button id="eraser" title="點選格子移除棋子">🗑 移除</button>
+        <button id="clearBoard">清空棋盤</button>
+        <button id="resetBoard">重設開局</button>
+        <button id="flipBoard">翻轉棋盤</button>
+      </div>
+    </div>
+
+    <div id="pgnPanel" hidden>
+      <h2>匯入棋譜</h2>
+      <p class="hint">貼上一盤 PGN，或選取本機 <code>.pgn</code> 檔案（上限 100 KB）。棋譜是否合法由後端驗證。</p>
+      <input type="file" accept=".pgn,application/x-chess-pgn,text/plain" id="pgnFile">
+      <textarea id="pgnText" aria-label="PGN 棋譜" spellcheck="false"
+        placeholder='[Event "Example"]&#10;&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...'></textarea>
+      <div class="row"><small id="pgnSize">0 B / 100 KB</small><button id="pgnClear">清除</button></div>
+    </div>
+  </section>
+
+  <aside>
+    <section>
+      <div id="fenControls">
+        <div class="row">
+          <label for="fenText">FEN 局面</label>
+          <div class="tools"><button id="loadFen">載入棋盤</button><button id="copyFen">複製</button></div>
+        </div>
+        <textarea id="fenText" aria-label="FEN" spellcheck="false" rows="2"></textarea>
+        <div class="row">
+          <span class="label">輪到哪方行棋</span>
+          <div class="segmented" id="sideToMove">
+            <button data-side="w" class="active">白方 White</button>
+            <button data-side="b">黑方 Black</button>
+          </div>
+        </div>
+        <div class="row castling">
+          <span class="label">入堡權</span>
+          <div id="castling">
+            <label><input type="checkbox" value="K"> 白 O-O</label>
+            <label><input type="checkbox" value="Q"> 白 O-O-O</label>
+            <label><input type="checkbox" value="k"> 黑 O-O</label>
+            <label><input type="checkbox" value="q"> 黑 O-O-O</label>
+          </div>
+        </div>
+      </div>
+
+      <div id="pgnControls" hidden>
+        <div class="row">
+          <span class="label">分析哪一方的走法</span>
+          <div class="segmented" id="pgnSide">
+            <button data-side="white" class="active">白方 White</button>
+            <button data-side="black">黑方 Black</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="analyze" class="primary">開始分析 Analyze →</button>
+      <div id="inputError" class="error" role="alert"></div>
+    </section>
+
+    <section aria-live="polite">
+      <div class="row">
+        <h2>任務狀態</h2>
+        <span id="status" class="status" data-state="IDLE">尚未提交</span>
+      </div>
+      <dl id="jobInfo" hidden>
+        <dt>Job ID</dt><dd id="jobId"></dd>
+        <dt>模式</dt><dd id="jobMode"></dd>
+        <dt>建立時間</dt><dd id="jobCreated">—</dd>
+        <dt>完成時間</dt><dd id="jobFinished">—</dd>
+      </dl>
+      <p id="jobHint" class="hint">提交後會顯示 Job ID，並每 2 秒自動更新狀態。</p>
+      <div id="jobError" class="error" role="alert"></div>
+      <div class="tools">
+        <button id="stopPolling" hidden>停止追蹤</button>
+        <button id="retryPolling" hidden>重新查詢</button>
+      </div>
+
+      <hr>
+      <div class="row"><h2>分析結果</h2><span id="resultTag" class="mock-tag" hidden>模擬資料</span></div>
+      <div id="result"><p class="hint">完成後，這裡會列出建議走法、評分與後續變化。</p></div>
+    </section>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

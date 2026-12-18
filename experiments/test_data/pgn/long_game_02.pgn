@@ -1,0 +1,10 @@
+[Event "AWS Final Project long test game 02"]
+[Site "Generated test data (python-chess, legal random moves)"]
+[Date "2026.12.18"]
+[Round "2"]
+[White "Generator White"]
+[Black "Generator Black"]
+[Result "1/2-1/2"]
+[Annotator "seed=2027; NOT a real game, for load testing only"]
+
+1. Na3 f5 2. Nb1 Nh6 3. b3 a6 4. a4 Nf7 5. f3 Ng5 6. h3 Nxf3+ 7. exf3 Nc6 8. Ba3 Nb4 9. Bxa6 Nd5 10. Bxe7 Rxa6 11. Ke2 Nc3+ 12. Nxc3 c6 13. Na2 Bxe7 14. Qe1 Ra7 15. Kf1 Rxa4 16. Kf2 Ra7 17. Ke2 c5 18. Kf2 Qa5 19. Qxe7+ Kxe7 20. g3 Kf6 21. Rf1 Kg6 22. Ke3 Qxd2+ 23. Kxd2 h6 24. Rd1 Rxa2 25. g4 fxg4 26. hxg4 Kg5 27. f4+ Kf6 28. b4 Rd8 29. Rh3 Kf7 30. Kc3 Kg8 31. Re1 Ra6 32. Ne2 Ra3+ 33. Kd2 Rc3 34. Rb1 Rd3+ 35. Kc1 Rf8 36. Nd4 Rxh3 37. Ne2 Rxf4 38. Rb3 Rxg4 39. bxc5 Kh8 40. c4 Kg8 41. Kd2 Rd3+ 42. Kxd3 h5 43. Rc3 Rh4 44. Rc1 Rh2 45. c6 Rh3+ 46. Ng3 dxc6 47. Rd1 Bd7 48. Kd4 c5+ 49. Kd3 Be6 50. Kc3 Kf7 51. Rd7+ Kg8 52. Rd8+ Kh7 53. Rc8 h4 54. Rh8+ Kxh8 55. Kc2 Bd7 56. Kc3 Be8 57. Kb3 Rxg3+ 58. Ka2 Bb5 59. cxb5 Rh3 60. b6 Rh2+ 61. Kb1 g5 62. Kc1 h3 63. Kb1 Ra2 64. Kc1 Rc2+ 65. Kb1 Rc1+ 66. Ka2 Rc2+ 67. Kb3 Rc3+ 68. Ka4 g4 69. Kb5 Rb3+ 70. Kc4 Rg3 71. Kxc5 Rg1 72. Kb4 Kg8 73. Kb5 Rb1+ 74. Ka4 Kf8 75. Ka3 Rxb6 76. Ka2 Rg6 77. Ka1 Ra6+ 78. Kb1 Rg6 79. Ka2 Ra6+ 80. Kb1 Rb6+ 81. Kc2 Rb3 82. Kxb3 h2 83. Ka2 h1=N 84. Kb3 Ke8 85. Ka4 b5+ 86. Kb4 Kd7 87. Kc5 Ke6 88. Kd4 Kf5 89. Kd3 Ng3 90. Kc3 Ne4+ 91. Kb3 Ke6 92. Kc2 Kf7 93. Kc1 Nc3 94. Kd2 Kg7 95. Ke1 Kf7 96. Kf2 b4 97. Ke1 Kg7 98. Kd2 Kh7 99. Kc2 Nb5 100. Kd1 Kh8 101. Ke1 Kg7 102. Kd2 g3 103. Ke2 g2 104. Kd2 g1=R 105. Kd3 Rg3+ 106. Kc2 Rd3 107. Kxd3 Kf6 108. Kc2 Nd4+ 109. Kb1 b3 110. Ka1 b2+ 111. Ka2 Nf3 112. Kxb2 1/2-1/2

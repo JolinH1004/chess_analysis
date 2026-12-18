@@ -1,0 +1,62 @@
+[
+  {
+    "id": "long_game_01_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_01.pgn",
+    "side": "white"
+  },
+  {
+    "id": "long_game_02_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_02.pgn",
+    "side": "white"
+  },
+  {
+    "id": "long_game_03_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_03.pgn",
+    "side": "white"
+  },
+  {
+    "id": "long_game_04_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_04.pgn",
+    "side": "white"
+  },
+  {
+    "id": "long_game_05_white",
+    "mode": "PGN",
+    "file": "pgn/long_game_05.pgn",
+    "side": "white"
+  },
+  {
+    "id": "long_game_01_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_01.pgn",
+    "side": "black"
+  },
+  {
+    "id": "long_game_02_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_02.pgn",
+    "side": "black"
+  },
+  {
+    "id": "long_game_03_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_03.pgn",
+    "side": "black"
+  },
+  {
+    "id": "long_game_04_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_04.pgn",
+    "side": "black"
+  },
+  {
+    "id": "long_game_05_black",
+    "mode": "PGN",
+    "file": "pgn/long_game_05.pgn",
+    "side": "black"
+  }
+]

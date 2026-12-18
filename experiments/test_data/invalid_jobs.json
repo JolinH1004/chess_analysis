@@ -1,0 +1,13 @@
+[
+  {
+    "id": "invalid_fen",
+    "mode": "FEN",
+    "file": "invalid/invalid_fen.txt"
+  },
+  {
+    "id": "invalid_pgn",
+    "mode": "PGN",
+    "file": "invalid/invalid_game.pgn",
+    "side": "white"
+  }
+]

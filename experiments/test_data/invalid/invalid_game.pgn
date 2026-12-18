@@ -1,0 +1,9 @@
+[Event "Invalid PGN test"]
+[Site "Generated test data"]
+[Date "2026.12.18"]
+[Round "-"]
+[White "Test"]
+[Black "Test"]
+[Result "*"]
+
+1. e5 e4 2. Ke3 Qxf7 *

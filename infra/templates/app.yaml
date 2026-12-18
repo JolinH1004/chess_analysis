@@ -1,0 +1,542 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Stockfish x AWS - app stack (VPC across 2 AZs, Gateway/Interface Endpoints, ALB, 2 Web EC2,
+  Worker Launch Template + fixed-size ASG for self-healing). Worker layout is switched with
+  WorkerConfig = A | B | C (plan section 5.2). Delete this stack at the end of every lab session.
+
+Parameters:
+  DataStackName:
+    Type: String
+    Default: stockfish-data
+    Description: Name of the data stack (exports QueueUrl, TableName, BucketName).
+  WorkerConfig:
+    Type: String
+    Default: C
+    AllowedValues: [A, B, C]
+    Description: >
+      A = ASG in AZ-A only, 1 worker, endpoints in AZ-A only.
+      B = ASG in AZ-A + AZ-B, 1 worker, endpoints in both AZs.
+      C = ASG in AZ-A + AZ-B, 2 workers (one per AZ), endpoints in both AZs (also the experiment-1 setup).
+  WorkerAmiId:
+    Type: String
+    Default: ""
+    Description: >
+      Baked Stockfish worker AMI (from build_worker_ami.sh). Leave empty to run the placeholder
+      worker on plain Amazon Linux 2023, which follows the same SQS/DynamoDB rules but only sleeps.
+  WorkerInstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.micro, t3.medium, t3.large, c5.large, m5.large]
+    Description: >
+      Learner Lab allows nano..large only. Keep it fixed for the whole experiment.
+      Stockfish uses time limits (3 s / 1 s per move), so a slower CPU only lowers the search
+      depth, not the job duration. t3 types run in "unlimited" credit mode.
+  WebInstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t2.micro]
+  WebRepoUrl:
+    Type: String
+    Default: ""
+    Description: >
+      Public git URL of the team repo. If set, each Web EC2 clones it and runs web/install_web.sh.
+      If empty, the placeholder web app (artifacts/placeholder/web.py in the bucket) is used.
+  WebRepoBranch:
+    Type: String
+    Default: main
+  EnableSsmEndpoints:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Adds ssm/ssmmessages/ec2messages Interface Endpoints so you can open a Session Manager
+      shell on the private workers for debugging. Costs 3 more endpoints per AZ; keep it off during
+      experiment 2 so the cost comparison only contains SQS + CloudWatch Logs.
+  AzA:
+    Type: String
+    Default: ""
+    Description: Optional AZ name for "AZ A" (default = first AZ of the region, e.g. us-east-1a).
+  AzB:
+    Type: String
+    Default: ""
+    Description: Optional AZ name for "AZ B" (default = second AZ of the region).
+  LatestAl2023Ami:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  IsConfigA: !Equals [!Ref WorkerConfig, A]
+  IsConfigC: !Equals [!Ref WorkerConfig, C]
+  HasWorkerAmi: !Not [!Equals [!Ref WorkerAmiId, ""]]
+  UseSsmEndpoints: !Equals [!Ref EnableSsmEndpoints, "true"]
+  HasAzA: !Not [!Equals [!Ref AzA, ""]]
+  HasAzB: !Not [!Equals [!Ref AzB, ""]]
+  IsBurstableWorker: !Or
+    - !Equals [!Ref WorkerInstanceType, t3.micro]
+    - !Equals [!Ref WorkerInstanceType, t3.small]
+    - !Equals [!Ref WorkerInstanceType, t3.medium]
+    - !Equals [!Ref WorkerInstanceType, t3.large]
+
+Resources:
+  # ---------------------------------------------------------------- network
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true       # required for Interface Endpoint private DNS
+      Tags: [{Key: Name, Value: stockfish-vpc}]
+
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{Key: Name, Value: stockfish-igw}]
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Igw
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !If [HasAzA, !Ref AzA, !Select [0, !GetAZs ""]]
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: stockfish-public-a}]
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !If [HasAzB, !Ref AzB, !Select [1, !GetAZs ""]]
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: stockfish-public-b}]
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !If [HasAzA, !Ref AzA, !Select [0, !GetAZs ""]]
+      Tags: [{Key: Name, Value: stockfish-private-a}]
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.12.0/24
+      AvailabilityZone: !If [HasAzB, !Ref AzB, !Select [1, !GetAZs ""]]
+      Tags: [{Key: Name, Value: stockfish-private-b}]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: stockfish-public-rt}]
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Igw
+  PublicSubnetARta:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable}
+  PublicSubnetBRta:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable}
+
+  # No NAT Gateway: private subnets have no route to the internet at all.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: stockfish-private-rt}]
+  PrivateSubnetARta:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRouteTable}
+  PrivateSubnetBRta:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateSubnetB, RouteTableId: !Ref PrivateRouteTable}
+
+  # ---------------------------------------------------------------- VPC endpoints
+  # Gateway Endpoints are free; attach them to both route tables.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable, !Ref PublicRouteTable]
+  DynamoDbGatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.dynamodb"
+      RouteTableIds: [!Ref PrivateRouteTable, !Ref PublicRouteTable]
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS from inside the VPC to Interface Endpoints
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 10.0.0.0/16}
+      Tags: [{Key: Name, Value: stockfish-endpoint-sg}]
+
+  # Interface Endpoints are billed per AZ per hour. Config A puts them only in AZ A (plan 5.2 / 5.6).
+  SqsInterfaceEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sqs"
+      PrivateDnsEnabled: true
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      SubnetIds: !If
+        - IsConfigA
+        - [!Ref PrivateSubnetA]
+        - [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  # "CloudWatch" in the diagram = CloudWatch Logs (logs.<region>). Metrics would need a separate
+  # "monitoring" endpoint; we do not use custom metrics, so it is not created.
+  LogsInterfaceEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs"
+      PrivateDnsEnabled: true
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      SubnetIds: !If
+        - IsConfigA
+        - [!Ref PrivateSubnetA]
+        - [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseSsmEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssm"
+      PrivateDnsEnabled: true
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  SsmMessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseSsmEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssmmessages"
+      PrivateDnsEnabled: true
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  Ec2MessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseSsmEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ec2messages"
+      PrivateDnsEnabled: true
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+
+  # ---------------------------------------------------------------- security groups
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTP to the ALB
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+      Tags: [{Key: Name, Value: stockfish-alb-sg}]
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP from the ALB only (shell access via Session Manager, no SSH)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref AlbSecurityGroup}
+      Tags: [{Key: Name, Value: stockfish-web-sg}]
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Workers accept no inbound traffic; they only poll SQS
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: stockfish-worker-sg}]
+
+  # ---------------------------------------------------------------- web tier (fixed 2 instances, not in an ASG)
+  WebInstanceA:
+    Type: AWS::EC2::Instance
+    DependsOn: [PublicDefaultRoute, SqsInterfaceEndpoint]
+    Properties:
+      ImageId: !Ref LatestAl2023Ami
+      InstanceType: !Ref WebInstanceType
+      IamInstanceProfile: LabInstanceProfile      # Learner Lab cannot create roles (plan 3.8 -> LabRole)
+      SubnetId: !Ref PublicSubnetA
+      SecurityGroupIds: [!Ref WebSecurityGroup]
+      MetadataOptions: {HttpTokens: required}
+      Tags: [{Key: Name, Value: stockfish-web-a}, {Key: Role, Value: web}]
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euxo pipefail
+            exec > >(tee -a /var/log/stockfish-bootstrap.log) 2>&1
+            cat > /etc/web.env <<EOF
+            QUEUE_URL=${QueueUrl}
+            TABLE_NAME=${TableName}
+            BUCKET=${BucketName}
+            AWS_REGION=${AWS::Region}
+            AWS_DEFAULT_REGION=${AWS::Region}
+            EOF
+            if [ -n "${WebRepoUrl}" ]; then
+              dnf install -y git
+              rm -rf /opt/stockfish-src
+              git clone --depth 1 -b "${WebRepoBranch}" "${WebRepoUrl}" /opt/stockfish-src
+              cd /opt/stockfish-src
+              bash web/install_web.sh
+            else
+              mkdir -p /opt/stockfish
+              aws s3 cp "s3://${BucketName}/artifacts/placeholder/web.py" /opt/stockfish/web.py --region ${AWS::Region}
+              cat > /etc/systemd/system/stockfish-web.service <<'UNIT'
+            [Unit]
+            Description=Stockfish placeholder web API
+            After=network-online.target
+            [Service]
+            EnvironmentFile=/etc/web.env
+            ExecStart=/usr/bin/python3 /opt/stockfish/web.py
+            Restart=always
+            RestartSec=2
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+              systemctl daemon-reload
+              systemctl enable --now stockfish-web
+            fi
+          - QueueUrl: {"Fn::ImportValue": !Sub "${DataStackName}-QueueUrl"}
+            TableName: {"Fn::ImportValue": !Sub "${DataStackName}-TableName"}
+            BucketName: {"Fn::ImportValue": !Sub "${DataStackName}-BucketName"}
+
+  WebInstanceB:
+    Type: AWS::EC2::Instance
+    DependsOn: [PublicDefaultRoute, SqsInterfaceEndpoint]
+    Properties:
+      ImageId: !Ref LatestAl2023Ami
+      InstanceType: !Ref WebInstanceType
+      IamInstanceProfile: LabInstanceProfile
+      SubnetId: !Ref PublicSubnetB
+      SecurityGroupIds: [!Ref WebSecurityGroup]
+      MetadataOptions: {HttpTokens: required}
+      Tags: [{Key: Name, Value: stockfish-web-b}, {Key: Role, Value: web}]
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euxo pipefail
+            exec > >(tee -a /var/log/stockfish-bootstrap.log) 2>&1
+            cat > /etc/web.env <<EOF
+            QUEUE_URL=${QueueUrl}
+            TABLE_NAME=${TableName}
+            BUCKET=${BucketName}
+            AWS_REGION=${AWS::Region}
+            AWS_DEFAULT_REGION=${AWS::Region}
+            EOF
+            if [ -n "${WebRepoUrl}" ]; then
+              dnf install -y git
+              rm -rf /opt/stockfish-src
+              git clone --depth 1 -b "${WebRepoBranch}" "${WebRepoUrl}" /opt/stockfish-src
+              cd /opt/stockfish-src
+              bash web/install_web.sh
+            else
+              mkdir -p /opt/stockfish
+              aws s3 cp "s3://${BucketName}/artifacts/placeholder/web.py" /opt/stockfish/web.py --region ${AWS::Region}
+              cat > /etc/systemd/system/stockfish-web.service <<'UNIT'
+            [Unit]
+            Description=Stockfish placeholder web API
+            After=network-online.target
+            [Service]
+            EnvironmentFile=/etc/web.env
+            ExecStart=/usr/bin/python3 /opt/stockfish/web.py
+            Restart=always
+            RestartSec=2
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+              systemctl daemon-reload
+              systemctl enable --now stockfish-web
+            fi
+          - QueueUrl: {"Fn::ImportValue": !Sub "${DataStackName}-QueueUrl"}
+            TableName: {"Fn::ImportValue": !Sub "${DataStackName}-TableName"}
+            BucketName: {"Fn::ImportValue": !Sub "${DataStackName}-BucketName"}
+
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: stockfish-alb
+      Scheme: internet-facing
+      Type: application
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+  WebTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: stockfish-web-tg
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 80
+      TargetType: instance
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: "10"}
+      Targets:
+        - {Id: !Ref WebInstanceA, Port: 80}
+        - {Id: !Ref WebInstanceB, Port: 80}
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - {Type: forward, TargetGroupArn: !Ref WebTargetGroup}
+
+  # ---------------------------------------------------------------- worker tier (fixed-size ASG = self-healing only)
+  WorkerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: stockfish-worker-lt
+      LaunchTemplateData:
+        ImageId: !If [HasWorkerAmi, !Ref WorkerAmiId, !Ref LatestAl2023Ami]
+        InstanceType: !Ref WorkerInstanceType
+        # unlimited: T3 gets no launch credits, so a "standard" replacement worker would boot
+        # throttled and inflate T_boot in experiment 2. Surplus credits cost little at our load.
+        CreditSpecification: !If [IsBurstableWorker, {CpuCredits: unlimited}, !Ref "AWS::NoValue"]
+        IamInstanceProfile: {Name: LabInstanceProfile}
+        SecurityGroupIds: [!Ref WorkerSecurityGroup]
+        MetadataOptions: {HttpTokens: required, HttpEndpoint: enabled}
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{Key: Name, Value: stockfish-worker}, {Key: Role, Value: worker}]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -euxo pipefail
+              exec > >(tee -a /var/log/stockfish-bootstrap.log) 2>&1
+              # spec 3.7: the worker reads its settings from /etc/worker.env
+              cat > /etc/worker.env <<EOF
+              QUEUE_URL=${QueueUrl}
+              TABLE_NAME=${TableName}
+              BUCKET=${BucketName}
+              AWS_REGION=${AWS::Region}
+              AWS_DEFAULT_REGION=${AWS::Region}
+              EOF
+              if [ "${WorkerMode}" = "baked" ]; then
+                # Baked AMI: install_worker.sh already installed and enabled stockfish-worker.service.
+                systemctl daemon-reload
+                systemctl enable stockfish-worker
+                systemctl restart stockfish-worker
+              else
+                # Placeholder worker: no internet here, so fetch it from S3 through the Gateway Endpoint.
+                mkdir -p /opt/stockfish
+                for i in $(seq 1 30); do
+                  aws s3 cp "s3://${BucketName}/artifacts/placeholder/worker.py" /opt/stockfish/worker.py --region ${AWS::Region} && break
+                  sleep 2
+                done
+                cat > /etc/systemd/system/stockfish-worker.service <<'UNIT'
+              [Unit]
+              Description=Stockfish placeholder worker
+              After=network-online.target
+              [Service]
+              EnvironmentFile=/etc/worker.env
+              ExecStart=/usr/bin/python3 -u /opt/stockfish/worker.py
+              Restart=always
+              RestartSec=2
+              [Install]
+              WantedBy=multi-user.target
+              UNIT
+                systemctl daemon-reload
+                systemctl enable --now stockfish-worker
+              fi
+            - QueueUrl: {"Fn::ImportValue": !Sub "${DataStackName}-QueueUrl"}
+              TableName: {"Fn::ImportValue": !Sub "${DataStackName}-TableName"}
+              BucketName: {"Fn::ImportValue": !Sub "${DataStackName}-BucketName"}
+              WorkerMode: !If [HasWorkerAmi, baked, placeholder]
+
+  WorkerAsg:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [SqsInterfaceEndpoint, LogsInterfaceEndpoint, S3GatewayEndpoint, DynamoDbGatewayEndpoint, PrivateSubnetARta, PrivateSubnetBRta]
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MaxBatchSize: 2
+        MinInstancesInService: 0
+        PauseTime: PT0S
+    Properties:
+      AutoScalingGroupName: stockfish-worker-asg
+      LaunchTemplate:
+        LaunchTemplateId: !Ref WorkerLaunchTemplate
+        Version: !GetAtt WorkerLaunchTemplate.LatestVersionNumber
+      # min = max = desired: no scaling, only replacement of failed instances
+      MinSize: !If [IsConfigC, "2", "1"]
+      MaxSize: !If [IsConfigC, "2", "1"]
+      DesiredCapacity: !If [IsConfigC, "2", "1"]
+      VPCZoneIdentifier: !If
+        - IsConfigA
+        - [!Ref PrivateSubnetA]
+        - [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 30
+      Tags:
+        - {Key: Project, Value: stockfish, PropagateAtLaunch: true}
+
+Outputs:
+  AlbUrl:
+    Value: !Sub "http://${Alb.DNSName}"
+  WorkerConfig:
+    Value: !Ref WorkerConfig
+  WorkerMode:
+    Value: !If [HasWorkerAmi, !Sub "baked AMI ${WorkerAmiId}", "placeholder (Amazon Linux 2023)"]
+  WorkerInstanceType:
+    Value: !Ref WorkerInstanceType
+  AsgName:
+    Value: !Ref WorkerAsg
+  LaunchTemplateId:
+    Value: !Ref WorkerLaunchTemplate
+  VpcId:
+    Value: !Ref Vpc
+  AzA:
+    Value: !GetAtt PrivateSubnetA.AvailabilityZone
+  AzB:
+    Value: !GetAtt PrivateSubnetB.AvailabilityZone
+  PublicSubnetA:
+    Value: !Ref PublicSubnetA
+  PublicSubnetB:
+    Value: !Ref PublicSubnetB
+  PrivateSubnetA:
+    Value: !Ref PrivateSubnetA
+  PrivateSubnetB:
+    Value: !Ref PrivateSubnetB
+  AsgSubnets:
+    Description: Normal ASG subnet list for this config (az_restore.sh puts this back).
+    Value: !If [IsConfigA, !Ref PrivateSubnetA, !Join [",", [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]]
+  WebInstanceA:
+    Value: !Ref WebInstanceA
+  WebInstanceB:
+    Value: !Ref WebInstanceB
+  WebSecurityGroup:
+    Value: !Ref WebSecurityGroup
+  TargetGroupArn:
+    Value: !Ref WebTargetGroup
+  SqsEndpointId:
+    Value: !Ref SqsInterfaceEndpoint
+  LogsEndpointId:
+    Value: !Ref LogsInterfaceEndpoint
