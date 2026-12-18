@@ -22,7 +22,10 @@ mimetypes.add_type("text/javascript", ".mjs")
 if os.environ.get("AWS_REGION") and not os.environ.get("AWS_DEFAULT_REGION"):
     os.environ["AWS_DEFAULT_REGION"] = os.environ["AWS_REGION"]  # boto3 只讀 AWS_DEFAULT_REGION
 
-FRONTEND_DIR = os.environ.get("FRONTEND_DIR") or str(Path(__file__).resolve().parent.parent / "frontend")
+_HERE = Path(__file__).resolve().parent
+# 部署在 /opt/web/（frontend 在旁邊）或在 repo 裡（frontend 在上一層）都能找到
+FRONTEND_DIR = os.environ.get("FRONTEND_DIR") or str(
+    _HERE / "frontend" if (_HERE / "frontend").is_dir() else _HERE.parent / "frontend")
 PUBLIC_FIELDS = ("job_id", "status", "created_at", "finished_at", "result", "error")
 
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
