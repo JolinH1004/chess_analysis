@@ -93,15 +93,20 @@ SUBMIT_PID=$!
 step 5 "等任務送完、佇列排空，再終止正在分析 PGN 的 Worker"
 wait "$SUBMIT_PID" || log "submit_batch 結束碼不是 0，請看 $SUBMIT_LOG"
 tail -n 1 "$SUBMIT_LOG"
-log "等佇列裡沒有等待中的訊息（最多 10 分鐘）。這樣被殺任務的恢復時間才只反映 timeout，不含排隊。"
+log "等每個任務都至少被領過一次（資料表裡沒有 PENDING，最多 10 分鐘）。這樣被殺任務的恢復時間才不含排隊。"
+# 注意：不能用 SQS 可見訊息數 = 0 判斷。timeout 比分析時間短時，分析中的訊息會重新變成可見，
+# 可見數要到全部做完才會歸零，那時已經沒有 RUNNING 的任務可殺。
+TABLE="$(stack_output "$DATA_STACK" TableName)"
 DRAINED=false
 for i in $(seq 1 300); do
-  VISIBLE="$(aws sqs get-queue-attributes --queue-url "$QURL" --attribute-names ApproximateNumberOfMessages \
-              --query 'Attributes.ApproximateNumberOfMessages' --output text)"
-  if [ "$VISIBLE" = "0" ]; then DRAINED=true; break; fi
+  PENDING="$(aws dynamodb scan --table-name "$TABLE" \
+              --filter-expression '#s = :p' --expression-attribute-names '{"#s":"status"}' \
+              --expression-attribute-values '{":p":{"S":"PENDING"}}' \
+              --select COUNT --query 'Count' --output text)"
+  if [ "$PENDING" = "0" ]; then DRAINED=true; break; fi
   sleep 2
 done
-$DRAINED || log "警告：10 分鐘內佇列沒有排空，仍然繼續殺 Worker，這一輪的恢復延遲會含排隊時間，請在報告中註記。"
+$DRAINED || log "警告：10 分鐘內仍有 PENDING 任務，仍然繼續殺 Worker，這一輪的恢復延遲會含排隊時間，請在報告中註記。"
 "$SCRIPT_DIR/kill_worker.sh" --label "$LABEL" --mode PGN
 
 if ! tail -n 1 "$SUBMIT_LOG" | grep -q ' 0 failed, 0 unknown'; then
