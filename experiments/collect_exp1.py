@@ -6,12 +6,20 @@
                         last_attempt_started_at,first_receive_count_max   （attempts = 被接手次數）
   <output>_attempts.csv 每個 attempt 一列：job_id,n,worker_id,started_at,receive_count
   <output>_workers.csv  Worker 啟動紀錄：worker_id,started_at,az
+  <output>_summary.csv  這一輪的摘要一列：完成率、平均嘗試次數、被殺任務的恢復延遲等
+                        （T0 讀自 infra/logs/failures.csv，由 kill_worker.sh 寫入）
 已存在的輸出檔不會覆寫。用法：
-  python experiments/collect_exp1.py --output results/exp1_t30_r1 [--table jobs] [--region us-east-1]
+  python experiments/collect_exp1.py --output results/exp1_t30_r1 --timeout 30 --label exp1-vt30-r1
+    --label    failures.csv 的 label 欄；不給就取「job_id 在這張表裡」的最後一筆
+    --submitted-csv submit_batch.py 輸出的 CSV（要有 job_id 欄）：只匯出這些任務，送出了卻不在表裡的標 MISSING
+               （跟 collect.py 的同名參數一樣；不給就匯出整張表，會混進舊任務）
+    --failures failures.csv 路徑（預設 <repo>/infra/logs/failures.csv）
+    --timeout  只是記錄在 summary 裡，方便之後合併四個 timeout
 """
 import argparse
 import csv
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import boto3
@@ -31,13 +39,45 @@ def s(item, key):
     return item.get(key, {}).get("S", "")
 
 
+def ts(x):
+    """ISO 8601（結尾 Z）轉 datetime；空字串回 None。"""
+    return datetime.fromisoformat(x.replace("Z", "+00:00")) if x else None
+
+
+def read_kill(path, label, job_ids):
+    """從 failures.csv 找這一輪的殺機紀錄。找不到回 None。"""
+    p = Path(path)
+    if not p.exists():
+        return None
+    with open(p, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if label:
+        rows = [r for r in rows if r.get("label") == label]
+    else:
+        rows = [r for r in rows if r.get("job_id") in job_ids]
+    return rows[-1] if rows else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--output", required=True, help="輸出檔名前綴，例如 results/exp1_t30_r1")
     ap.add_argument("--table", default="jobs")
     ap.add_argument("--region", default=None)
+    ap.add_argument("--submitted-csv", type=Path, default=None)
+    ap.add_argument("--label", default=None)
+    ap.add_argument("--timeout", default="")
+    ap.add_argument("--failures", default=str(Path(__file__).resolve().parent.parent / "infra" / "logs" / "failures.csv"))
     args = ap.parse_args()
-    paths = {k: Path(f"{args.output}{suf}.csv") for k, suf in (("jobs", ""), ("att", "_attempts"), ("wk", "_workers"))}
+    submitted = None
+    if args.submitted_csv:
+        with args.submitted_csv.open(encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            if "job_id" not in (reader.fieldnames or []):
+                sys.exit("--submitted-csv must contain a job_id column")
+            submitted = [r["job_id"].strip() for r in reader if r["job_id"].strip()]
+        if not submitted or len(submitted) != len(set(submitted)):
+            sys.exit("--submitted-csv is empty or has duplicate job_id")
+    paths = {k: Path(f"{args.output}{suf}.csv") for k, suf in (("jobs", ""), ("att", "_attempts"), ("wk", "_workers"), ("sum", "_summary"))}
     for p in paths.values():
         if p.exists():
             sys.exit(f"refusing to overwrite {p}")
@@ -58,6 +98,13 @@ def main():
                      attempts[-1]["started_at"]["S"] if attempts else "",
                      max((int(a.get("receive_count", {}).get("N", "0")) for a in attempts), default=0)])
     jobs.sort(key=lambda r: r[3])
+    missing = 0
+    if submitted is not None:
+        known = {r[0]: r for r in jobs}
+        missing = sum(1 for j in submitted if j not in known)
+        jobs = [known.get(j, [j, "", "MISSING", "", "", "", 0, "0", "", 0]) for j in submitted]
+        keep = set(submitted)
+        atts = [a for a in atts if a[0] in keep]
     for key, header, rows in (
         ("jobs", "job_id,mode,status,created_at,finished_at,worker_id,attempts,dup_rejected,last_attempt_started_at,max_receive_count", jobs),
         ("att", "job_id,n,worker_id,started_at,receive_count", atts),
@@ -69,7 +116,60 @@ def main():
             w.writerows(rows)
         print(f"{paths[key]}: {len(rows)} rows")
     done = sum(1 for r in jobs if r[2] == "DONE")
+    if missing:
+        print(f"警告：{missing} 個送出的任務在表裡找不到（標成 MISSING）")
     print(f"jobs={len(jobs)} DONE={done} ({done / len(jobs):.0%})" if jobs else "no jobs")
+
+    # ---- 摘要與恢復延遲 ----
+    by_id = {r[0]: r for r in jobs}
+    kill = read_kill(args.failures, args.label, set(by_id))
+    killed_id = kill["job_id"] if kill else ""
+    t0 = ts(kill["t0_local"]) if kill else None
+    retried = [r for r in jobs if r[6] > 1]
+    first_att = after = None
+    if killed_id in by_id and t0:
+        times = [(ts(a[3]), a) for a in atts if a[0] == killed_id]
+        before = [x for x in times if x[0] <= t0]
+        later = [x for x in times if x[0] > t0]
+        first_att = before[-1][1] if before else None   # 被殺前最後一次嘗試
+        after = later[0][1] if later else None           # 被殺後第一次被接手
+    kr = by_id.get(killed_id)
+    fin = ts(kr[4]) if kr and kr[2] == "DONE" else None
+
+    def sec(a, b):
+        return f"{(a - b).total_seconds():.1f}" if a and b else ""
+
+    summary = {
+        "label": kill["label"] if kill else (args.label or ""),
+        "timeout_s": args.timeout,
+        "jobs": len(jobs), "done": done, "missing": missing,
+        "done_rate": f"{done / len(jobs):.3f}" if jobs else "",
+        "avg_attempts": f"{sum(r[6] for r in jobs) / len(jobs):.3f}" if jobs else "",
+        "jobs_retried": len(retried),
+        "jobs_retried_excl_killed": len([r for r in retried if r[0] != killed_id]),
+        "dup_rejected_total": sum(int(r[7] or 0) for r in jobs),
+        "killed_job_id": killed_id,
+        "victim_instance": kill["instances"] if kill else "",
+        "t0": kill["t0_local"] if kill else "",
+        "attempt1_started_at": first_att[3] if first_att else "",
+        "attempt2_started_at": after[3] if after else "",
+        "pickup_s": sec(ts(after[3]) if after else None, t0),    # 被殺到被另一台接手
+        "rerun_s": sec(fin, ts(after[3]) if after else None),    # 接手到完成
+        "recovery_s": sec(fin, t0),                              # 被殺到完成（主要指標）
+    }
+    with open(paths["sum"], "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(summary))
+        w.writeheader()
+        w.writerow(summary)
+    print(f"{paths['sum']}: 1 row")
+    if not kill:
+        print("警告：failures.csv 找不到這一輪的殺機紀錄（recovery_s 留空）。檢查 --label 或 --failures。")
+    elif killed_id not in by_id:
+        print(f"警告：被殺的任務 {killed_id} 不在這張表裡，可能已被 reset_data 清掉。")
+    elif not fin:
+        print(f"被殺的任務 {killed_id} 狀態是 {kr[2]}，尚未恢復（recovery_s 留空）。")
+    else:
+        print(f"被殺任務 {killed_id}：被接手 {summary['pickup_s']} s、重做 {summary['rerun_s']} s、恢復 {summary['recovery_s']} s")
 
 
 if __name__ == "__main__":
