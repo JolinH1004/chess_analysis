@@ -38,6 +38,8 @@ TXT = {
         "h2b": "接手時間：實測 vs 預測", "h2bx": "預測接手秒數 = timeout − 已分析", "h2by": "實測接手秒數",
         "h3": "H3 重複處理：同一任務被兩台 Worker 做，但只留一份結果",
         "h3a": "dup_rejected（重複處理被擋下的次數）", "h3b": "被重做的 PGN 比例（不含被殺的任務）",
+        "h2c": "H2 去掉雜訊：任務從第一次開始到最後完成的總時間", "h2c_y": "總時間 = 被殺前已分析 + 恢復時間（秒）",
+        "h2c_line": "理論：timeout + 重做 {b:.0f} 秒",
         "note3": "重複處理需要「訊息提早重現」且「有閒置 Worker」，滿載時多半只在佇列尾端發生",
     },
     "en": {
@@ -48,8 +50,10 @@ TXT = {
         "solid": "filled = clean", "hollow": "hollow = pickup includes queueing/waiting (excluded)",
         "h2b": "Pickup time: measured vs predicted", "h2bx": "predicted pickup = timeout - elapsed (s)",
         "h2by": "measured pickup (s)",
-        "h3": "H3 Duplicate processing: processed twice, but one result kept",
-        "h3a": "dup_rejected (duplicate results blocked)", "h3b": "share of PGN jobs re-run (killed job excluded)",
+        "h3": "H3 Duplicate processing (one result kept)",
+        "h3a": "dup_rejected (blocked duplicates)", "h3b": "PGN jobs re-run",
+        "h2c": "H2 noise removed: total time from first start to final completion",
+        "h2c_y": "total = elapsed before kill + recovery (s)", "h2c_line": "theory: timeout + re-run {b:.0f} s",
         "note3": "A duplicate needs an early re-appearing message AND an idle Worker; under full load it mostly happens at the queue tail",
     },
 }
@@ -200,6 +204,37 @@ def main():
     fig.text(0.01, 0.01, L["n"].format(n=per, j=jobs), fontsize=8, color=GREY)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(out / "fig_h2_recovery.png", dpi=a.dpi)
+    plt.close(fig)
+
+    # ---------------- H2 補充：消掉「被殺時間點不同」的雜訊（從任務第一次開始算到最後完成）
+    fig, ax = plt.subplots(figsize=(7.2, 4.8))
+    style(ax)
+    xs_all, ys_all = [], []
+    for r in h2:
+        el, rec, t = num(r["elapsed_before_kill_s"]), num(r["recovery_s"]), int(r["timeout_s"])
+        if el is None or rec is None:
+            continue
+        clean = r["clean"] != "no"
+        ax.scatter(t, el + rec, s=75, zorder=3, color=BLUE if clean else "white", edgecolor=BLUE, linewidth=1.8)
+        xs_all.append(t)
+        ys_all.append(el + rec)
+    rer = [num(r["rerun_s"]) for r in h2 if num(r["rerun_s"]) is not None]
+    base = sum(rer) / len(rer) if rer else 40.0
+    lo, hi = min(xs_all) - 8, max(xs_all) + 8
+    ax.plot([lo, hi], [lo + base, hi + base], color=ORANGE, linewidth=1.8, zorder=2)
+    ax.annotate(L["h2c_line"].format(b=base), (hi, hi + base), xytext=(-6, 8), textcoords="offset points",
+                ha="right", fontsize=9, color=ORANGE)
+    ax.set_xticks(ts, labels)
+    ax.set_xlim(lo, hi)
+    ax.set_xlabel(L["t"], color=INK)
+    ax.set_ylabel(L["h2c_y"], color=INK)
+    ax.set_title(L["h2c"], loc="left", color=INK, fontsize=12, fontweight="bold")
+    ax.scatter([], [], s=75, color=BLUE, label=L["solid"])
+    ax.scatter([], [], s=75, color="white", edgecolor=BLUE, linewidth=1.8, label=L["hollow"])
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    fig.text(0.01, 0.01, L["n"].format(n=per, j=jobs), fontsize=8, color=GREY)
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.savefig(out / "fig_h2_total_time.png", dpi=a.dpi)
     plt.close(fig)
 
     # ---------------- H3
