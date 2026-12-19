@@ -9,8 +9,11 @@
 #   2 設定    set_visibility.sh：把 SQS timeout 改成 <timeout>，並讀回確認
 #   3 清空    reset_data.sh -y：清佇列與 jobs 表（內含等 60 秒）
 #   4 送任務  submit_batch.py：20 個任務（10 FEN + 10 長 PGN），背景執行
-#   5 殺機器  kill_worker.sh --mode PGN：等到有 PGN 在分析，終止處理它的 Worker（記下 T0）
-#   6 等結束  status.sh --wait 15：等到所有任務完成、佇列清空（最多 20 分鐘）
+#   5 殺機器  先等任務都送完、佇列裡沒有「等待中」的訊息（否則恢復延遲會混進排隊時間），
+#             再用 kill_worker.sh --mode PGN 終止正在分析 PGN 的 Worker（記下 T0）
+#   6 等結束  status.sh --wait 15：等到所有任務完成、佇列清空（最多 20 分鐘），
+#             再多等 60 秒：timeout 短時，被誤判重複處理的第二台 Worker 還在分析，
+#             它做完被擋下才會寫入 dup_rejected，太早匯出會低估
 #   7 匯出    collect_exp1.py（恢復延遲與摘要）+ collect.py（全組統一格式原始資料）
 #   8 等補機  等 ASG 把被殺的 Worker 補回來，下一輪才是公平的起跑線
 #
@@ -87,11 +90,20 @@ python3 "$REPO_DIR/experiments/submit_batch.py" \
 SUBMIT_PID=$!
 
 # ---------------------------------------------------------------- 5 殺機器
-step 5 "等到有 PGN 任務在分析，就終止處理它的 Worker"
-"$SCRIPT_DIR/kill_worker.sh" --label "$LABEL" --mode PGN
-
+step 5 "等任務送完、佇列排空，再終止正在分析 PGN 的 Worker"
 wait "$SUBMIT_PID" || log "submit_batch 結束碼不是 0，請看 $SUBMIT_LOG"
 tail -n 1 "$SUBMIT_LOG"
+log "等佇列裡沒有等待中的訊息（最多 10 分鐘）。這樣被殺任務的恢復時間才只反映 timeout，不含排隊。"
+DRAINED=false
+for i in $(seq 1 300); do
+  VISIBLE="$(aws sqs get-queue-attributes --queue-url "$QURL" --attribute-names ApproximateNumberOfMessages \
+              --query 'Attributes.ApproximateNumberOfMessages' --output text)"
+  if [ "$VISIBLE" = "0" ]; then DRAINED=true; break; fi
+  sleep 2
+done
+$DRAINED || log "警告：10 分鐘內佇列沒有排空，仍然繼續殺 Worker，這一輪的恢復延遲會含排隊時間，請在報告中註記。"
+"$SCRIPT_DIR/kill_worker.sh" --label "$LABEL" --mode PGN
+
 if ! tail -n 1 "$SUBMIT_LOG" | grep -q ' 0 failed, 0 unknown'; then
   log "警告：有任務送出失敗或結果不明（failed/unknown 不是 0），這一輪的樣本數不足 20，請在報告中註記或重跑。"
 fi
@@ -99,6 +111,8 @@ fi
 # ---------------------------------------------------------------- 6 等結束
 step 6 "等所有任務結束（最多 20 分鐘）"
 "$SCRIPT_DIR/status.sh" --wait 15 | tee "${OUT}_status.txt"
+log "再等 60 秒，讓被誤判重複處理的第二台 Worker 做完並寫入 dup_rejected"
+sleep 60
 
 # ---------------------------------------------------------------- 7 匯出
 step 7 "匯出資料"

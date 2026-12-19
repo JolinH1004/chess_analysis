@@ -153,10 +153,17 @@ def main():
         "t0": kill["t0_local"] if kill else "",
         "attempt1_started_at": first_att[3] if first_att else "",
         "attempt2_started_at": after[3] if after else "",
+        "elapsed_before_kill_s": sec(t0, ts(first_att[3]) if first_att else None),  # 被殺前已分析多久
+        "pickup_expected_s": (f"{float(args.timeout) - (t0 - ts(first_att[3])).total_seconds():.1f}"
+                              if args.timeout and t0 and first_att else ""),   # 預測：timeout − 已分析秒數
         "pickup_s": sec(ts(after[3]) if after else None, t0),    # 被殺到被另一台接手
         "rerun_s": sec(fin, ts(after[3]) if after else None),    # 接手到完成
         "recovery_s": sec(fin, t0),                              # 被殺到完成（主要指標）
     }
+    if summary["pickup_s"] and summary["pickup_expected_s"]:
+        summary["pickup_residual_s"] = f"{float(summary['pickup_s']) - float(summary['pickup_expected_s']):.1f}"
+    else:
+        summary["pickup_residual_s"] = ""   # 實測 − 預測；接近 0 代表 H2 的公式成立，明顯為正代表多了排隊或等 Worker
     with open(paths["sum"], "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(summary))
         w.writeheader()
